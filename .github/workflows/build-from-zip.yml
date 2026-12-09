@@ -4,7 +4,8 @@ name: NEXORA APK Builder
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -14,31 +15,42 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Find and extract ZIP
+      - name: Find and Extract Project
+        shell: bash
         run: |
+          set -e
+
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
+
           if [ -z "$ZIP_FILE" ]; then
-            echo "No ZIP file found in repository root"
+            echo "ERROR: ZIP file not found!"
             ls -la
             exit 1
           fi
-          echo "Found: $ZIP_FILE"
-          mkdir unpacked
+
+          echo "Found ZIP: $ZIP_FILE"
+
+          mkdir -p unpacked
           unzip -o "$ZIP_FILE" -d unpacked
-          SETTINGS=$(find unpacked -type f -name settings.gradle.kts | head -n 1)
+
+          SETTINGS=$(find unpacked -type f \( -name settings.gradle.kts -o -name settings.gradle \) | head -n 1)
+
           if [ -z "$SETTINGS" ]; then
-            echo "settings.gradle.kts not found"
+            echo "ERROR: Gradle settings file not found!"
             find unpacked -maxdepth 4 -type f
             exit 1
           fi
-          PROJECT_DIR=$(dirname "$SETTINGS")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project: $PROJECT_DIR"
 
-      - name: Setup Java
+          PROJECT_DIR=$(dirname "$SETTINGS")
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Project directory: $PROJECT_DIR"
+
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -49,11 +61,48 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
-        run: gradle --no-daemon -p "$PROJECT_DIR" assembleDebug
+      - name: Fix Java Compatibility
+        shell: bash
+        run: |
+          set -e
+
+          APP_DIR="$PROJECT_DIR/app"
+
+          if [ -f "$APP_DIR/build.gradle.kts" ]; then
+            cat >> "$APP_DIR/build.gradle.kts" <<'EOF'
+
+          // NEXORA Java compatibility fix
+          tasks.withType<JavaCompile>().configureEach {
+              sourceCompatibility = "17"
+              targetCompatibility = "17"
+          }
+          EOF
+
+          elif [ -f "$APP_DIR/build.gradle" ]; then
+            cat >> "$APP_DIR/build.gradle" <<'EOF'
+
+          // NEXORA Java compatibility fix
+          tasks.withType(JavaCompile).configureEach {
+              sourceCompatibility = '17'
+              targetCompatibility = '17'
+          }
+          EOF
+
+          else
+            echo "ERROR: App Gradle file not found!"
+            exit 1
+          fi
+
+          echo "Java compatibility set to 17"
+
+      - name: Build Debug APK
+        run: |
+          gradle --no-daemon -p "$PROJECT_DIR" assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: NEXORA-APK
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
