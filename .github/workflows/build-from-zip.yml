@@ -43,56 +43,53 @@ jobs:
           PROJECT_DIR=$(dirname "$SETTINGS")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Project: $PROJECT_DIR"
-
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Fix Gradle Java Targets
+      - name: Fix Java and Kotlin Compilation
         shell: bash
         run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
+          set -e
 
-          project = Path(os.environ["PROJECT_DIR"])
-          changed = 0
+          APP_DIR="$PROJECT_DIR/app"
 
-          replacements = {
-              "JavaVersion.VERSION_1_8": "JavaVersion.VERSION_17",
-              "JavaVersion.VERSION_1_7": "JavaVersion.VERSION_17",
-              "VERSION_1_8": "VERSION_17",
-              'jvmTarget = "1.8"': 'jvmTarget = "17"',
-              "jvmTarget = '1.8'": "jvmTarget = '17'",
-              'jvmTarget = "8"': 'jvmTarget = "17"',
-              "jvmTarget = '8'": "jvmTarget = '17'",
-              'sourceCompatibility = "1.8"': 'sourceCompatibility = "17"',
-              'targetCompatibility = "1.8"': 'targetCompatibility = "17"',
-              "sourceCompatibility = 1.8": "sourceCompatibility = 17",
-              "targetCompatibility = 1.8": "targetCompatibility = 17",
+          if [ -f "$APP_DIR/build.gradle.kts" ]; then
+            cat >> "$APP_DIR/build.gradle.kts" <<'EOF'
+
+          // NEXORA JVM compatibility configuration
+          tasks.withType<org.gradle.api.tasks.compile.JavaCompile>().configureEach {
+              sourceCompatibility = "17"
+              targetCompatibility = "17"
           }
 
-          for file in project.rglob("*"):
-              if file.is_file() and file.name in (
-                  "build.gradle",
-                  "build.gradle.kts",
-              ):
-                  content = file.read_text()
-                  original = content
+          tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+              kotlinOptions.jvmTarget = "17"
+          }
+          EOF
 
-                  for old, new in replacements.items():
-                      content = content.replace(old, new)
+          elif [ -f "$APP_DIR/build.gradle" ]; then
+            cat >> "$APP_DIR/build.gradle" <<'EOF'
 
-                  if content != original:
-                      file.write_text(content)
-                      changed += 1
-                      print("Updated:", file)
+          // NEXORA JVM compatibility configuration
+          tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach {
+              sourceCompatibility = "17"
+              targetCompatibility = "17"
+          }
 
-          print("Gradle files updated:", changed)
-          PY
+          tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+              kotlinOptions.jvmTarget = "17"
+          }
+          EOF
+
+          else
+            echo "App Gradle file not found"
+            exit 1
+          fi
+
+          echo "Java and Kotlin targets configured"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
