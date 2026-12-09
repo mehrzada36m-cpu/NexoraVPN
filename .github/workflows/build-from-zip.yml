@@ -15,23 +15,20 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Find and Extract Project
+      - name: Extract Project
         shell: bash
         run: |
           set -e
-
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: ZIP file not found!"
+            echo "ZIP file not found"
             ls -la
             exit 1
           fi
-
-          echo "Found ZIP: $ZIP_FILE"
 
           mkdir -p unpacked
           unzip -o "$ZIP_FILE" -d unpacked
@@ -39,63 +36,70 @@ jobs:
           SETTINGS=$(find unpacked -type f \( -name settings.gradle.kts -o -name settings.gradle \) | head -n 1)
 
           if [ -z "$SETTINGS" ]; then
-            echo "ERROR: Gradle settings file not found!"
-            find unpacked -maxdepth 4 -type f
+            echo "Gradle settings file not found"
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$SETTINGS")
-
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Project directory: $PROJECT_DIR"
+          echo "Project: $PROJECT_DIR"
 
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Fix Gradle Java Targets
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          project = Path(os.environ["PROJECT_DIR"])
+          changed = 0
+
+          replacements = {
+              "JavaVersion.VERSION_1_8": "JavaVersion.VERSION_17",
+              "JavaVersion.VERSION_1_7": "JavaVersion.VERSION_17",
+              "VERSION_1_8": "VERSION_17",
+              'jvmTarget = "1.8"': 'jvmTarget = "17"',
+              "jvmTarget = '1.8'": "jvmTarget = '17'",
+              'jvmTarget = "8"': 'jvmTarget = "17"',
+              "jvmTarget = '8'": "jvmTarget = '17'",
+              'sourceCompatibility = "1.8"': 'sourceCompatibility = "17"',
+              'targetCompatibility = "1.8"': 'targetCompatibility = "17"',
+              "sourceCompatibility = 1.8": "sourceCompatibility = 17",
+              "targetCompatibility = 1.8": "targetCompatibility = 17",
+          }
+
+          for file in project.rglob("*"):
+              if file.is_file() and file.name in (
+                  "build.gradle",
+                  "build.gradle.kts",
+              ):
+                  content = file.read_text()
+                  original = content
+
+                  for old, new in replacements.items():
+                      content = content.replace(old, new)
+
+                  if content != original:
+                      file.write_text(content)
+                      changed += 1
+                      print("Updated:", file)
+
+          print("Gradle files updated:", changed)
+          PY
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Fix Java Compatibility
-        shell: bash
-        run: |
-          set -e
-
-          APP_DIR="$PROJECT_DIR/app"
-
-          if [ -f "$APP_DIR/build.gradle.kts" ]; then
-            cat >> "$APP_DIR/build.gradle.kts" <<'EOF'
-
-          // NEXORA Java compatibility fix
-          tasks.withType<JavaCompile>().configureEach {
-              sourceCompatibility = "17"
-              targetCompatibility = "17"
-          }
-          EOF
-
-          elif [ -f "$APP_DIR/build.gradle" ]; then
-            cat >> "$APP_DIR/build.gradle" <<'EOF'
-
-          // NEXORA Java compatibility fix
-          tasks.withType(JavaCompile).configureEach {
-              sourceCompatibility = '17'
-              targetCompatibility = '17'
-          }
-          EOF
-
-          else
-            echo "ERROR: App Gradle file not found!"
-            exit 1
-          fi
-
-          echo "Java compatibility set to 17"
-
-      - name: Build Debug APK
+      - name: Build APK
         run: |
           gradle --no-daemon -p "$PROJECT_DIR" assembleDebug
 
