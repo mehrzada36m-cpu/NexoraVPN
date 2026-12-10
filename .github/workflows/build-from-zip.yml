@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build NEXORA
     runs-on: ubuntu-latest
 
     steps:
@@ -47,7 +47,6 @@ jobs:
 
           PROJECT_DIR=$(dirname "$(dirname "$BUILD_FILE")")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
           echo "Project directory: $PROJECT_DIR"
 
       - name: Set up Java
@@ -56,20 +55,30 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
+      - name: Configure Android SDK
         shell: bash
         run: |
           set -e
 
-          yes | sdkmanager --licenses
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME"
 
-          sdkmanager --install "platform-tools"
-          sdkmanager --install "platforms;android-35"
-          sdkmanager --install "build-tools;35.0.0"
-          sdkmanager --install "ndk;27.2.12479018"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager -print -quit)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found."
+            exit 1
+          fi
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" --install "platform-tools"
+          "$SDKMANAGER" --install "platforms;android-35"
+          "$SDKMANAGER" --install "build-tools;35.0.0"
+          "$SDKMANAGER" --install "ndk;27.2.12479018"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -109,8 +118,6 @@ jobs:
 
           mkdir -p "$PROJECT_DIR/app/libs"
           cp "$AAR_FILE" "$PROJECT_DIR/app/libs/libXray.aar"
-
-          echo "libXray.aar copied successfully."
 
       - name: Build NEXORA APK
         shell: bash
